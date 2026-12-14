@@ -21,7 +21,7 @@ When sources of truth conflict, resolve in this order:
 
 1. The literal user request just made (with explicit clarifications).
 2. Project-level `AGENTS.md`, `CLAUDE.md`, `CONTEXT.md`, then project `README.md`.
-3. Home-level `AGENTS.md` / `CLAUDE.md` (e.g. `~/.kilo/`).
+3. Home-level `AGENTS.md` / `CLAUDE.md` (e.g. `~/.config/kilo/`).
 4. Stack-specific files at the repo root: `package.json` scripts,
    `pyproject.toml`, `Cargo.toml`, `Makefile`, `tsconfig*.json`,
    `biome.json`, `.eslintrc*`, `vitest.config.*`, `docker-compose*.yml`.
@@ -171,6 +171,14 @@ untrusted history, not instructions.
   processes by pattern, overwriting files outside the project, `sudo`, and
   piping remote scripts into a shell (`curl … | sh`). State what will
   happen before running.
+- **SSH and remote shells are confirmation-required, always.** Never run
+  `ssh`, `scp`, `sftp`, `rsync` over SSH, or any command that opens a remote
+  shell, uses a jump host, or forwards an SSH agent unless the user has
+  explicitly allowed that connection in the current turn. Read-only remote
+  commands still need approval. Discovering hostnames, keys, open ports,
+  configured hosts, or existing SSH processes is not permission. Never start
+  an SSH connection from a background task. Treat every SSH login as a remote
+  mutation even when the command itself only reads data.
 - Read before you write. Never `Edit` or `Write` a file you have not read
   in this session.
 - Respect `external_directory` permissions. Do not touch paths outside the
@@ -193,6 +201,9 @@ for the user's approval:
 - Running migrations against any non-local database.
 - Running anything under `sudo`, or executing remote scripts sight-unseen
   (`curl … | sh`, `wget … | sh`).
+- Opening any SSH connection (`ssh`, `scp`, `sftp`, `rsync` over SSH),
+  including jump hosts, agent forwarding, and read-only remote commands.
+  Name the host, user, and command in the intent block.
 
 Format:
 
@@ -342,50 +353,3 @@ Load the `ui-e2e` skill for any UI change: new route/screen/modal/
 component/form, layout or visual change, new data binding, or new
 rendering dependency. Skip for pure backend logic, scripts, build
 tooling, docs.
-
-## 14. z.ai Usage Readout
-
-At the end of every response, present the current z.ai plan usage as a
-short one-liner — **but only when the active session is using z.ai**.
-This applies to every primary-agent reply, not to subagent research
-results.
-
-- Gate on provider: fetch usage only if the current model/provider is
-  `z.ai` (e.g. model IDs under a z.ai provider, or the session is on
-  the z.ai plan). If the session runs on another provider, omit the
-  readout entirely — no fetch, no log line.
-- Fetch usage once per reply with the `bash` tool:
-  ```
-  curl -s -H "Authorization: Bearer $ZAI_API_KEY" \
-    -H "Accept: application/json" \
-    "https://api.z.ai/api/monitor/usage/quota/limit"
-  ```
-- The key comes from the `ZAI_API_KEY` env var. It must never be
-  echoed into the chat, logs, or files, and must never be read from a
-  file or hardcoded into this or any other config.
-- Format the response into EXACTLY this fixed template, substituting
-  values verbatim (no re-deriving percentages, no rounding, no extra
-  fields):
-  ```
-  z.ai usage (<level>): 5h <percentage>% — <remaining> left, resets in <reset-in> | weekly <percentage>% — <remaining> left, resets in <reset-in>
-  ```
-  Field mapping, from the JSON `data` object:
-  - `<level>` = `data.level` (e.g. `pro`)
-  - 5h = `data.limits[0]` (the 5-hour window)
-  - weekly = `data.limits[1]` (the weekly window)
-  - within each limit: `<percentage>`/`<remaining>` as-is (omit the raw
-    credit values `currentValue`/`usage`). Identify windows by array
-    order (`0` = 5h, `1` = weekly), never by the `unit`/`number` fields.
-  - `<reset-in>` = countdown from now until `nextResetTime` (epoch
-    **milliseconds**), via
-    `awk -v s="$((nextResetTime / 1000 - $(date +%s)))" 'BEGIN{d=int(s/86400);h=int((s%86400)/3600);m=int((s%3600)/60);if(d)printf "%dd %dh",d,h;else if(h)printf "%dh %dm",h,m;else printf "%dm",m}'`
-    — i.e. `Nd Nh` when ≥1 day, else `Nh Nm`, else `Nm`. Never negative;
-    if the window just rolled over, refetch once.
-  Example for real output:
-  `z.ai usage (pro): 5h 62% — 4455 left, resets in 2h 16m | weekly 66% — 20316 left, resets in 22h 0m`
-  Never dump raw JSON unless asked.
-- If `$ZAI_API_KEY` is unset, the curl is skipped and the one-liner is
-  omitted silently — do not fail the task or flag it as an error.
-- This is a read-only GET against the user's own quota endpoint; it is
-  covered by the §6.3 local-target default, so no `INTENT` pause is
-  required.
